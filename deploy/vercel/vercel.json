@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "installCommand": "",
-  "buildCommand": "mkdir -p public",
+  "buildCommand": "mkdir -p public && echo 'This Vercel project forwards every request to the RepoGuide server on Render.' > public/_proxy.txt",
   "outputDirectory": "public",
   "rewrites": [
     { "source": "/(.*)", "destination": "https://repoguide-ai-powered-codebase.onrender.com/$1" }
