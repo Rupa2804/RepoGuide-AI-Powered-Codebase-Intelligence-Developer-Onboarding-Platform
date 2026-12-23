@@ -170,3 +170,34 @@ def test_groq_cut_off_mid_answer(groq):
 def test_database_error_messages(err, msg):
     from app import db
     assert msg in db.describe_db_error(Exception(err))
+
+
+# ---------------------------------------------------------------- DATABASE_URL copy-paste slips
+
+@pytest.mark.parametrize("raw, expected", [
+    ("postgresql://u:p@h:5432/db", "postgresql+psycopg://u:p@h:5432/db"),
+    ("postgres://u:p@h:5432/db", "postgresql+psycopg://u:p@h:5432/db"),
+    ('  "postgresql+psycopg://u:p@h:5432/db"\n', "postgresql+psycopg://u:p@h:5432/db"),
+    ("DATABASE_URL=postgresql://u:p@h/db", "postgresql+psycopg://u:p@h/db"),
+    ("sqlite:///x.db", "sqlite:///x.db"),
+])
+def test_database_url_is_normalized(raw, expected):
+    from app.db import normalize_url, url_problem
+    assert normalize_url(raw) == expected and url_problem(expected) is None
+
+
+@pytest.mark.parametrize("url, hint", [
+    ("postgresql+psycopg://postgres.x:[YOUR-DATABASE-PASSWORD]@h:5432/postgres", "placeholder"),
+    ("postgresql+psycopg://postgres.x:p@ss@h:5432/postgres", "%40"),
+    ("postgresql+psycopg://u:p w@h/db", "space"),
+    ("aws-1-eu-west-1.pooler.supabase.com:5432/postgres", "must start with"),
+])
+def test_bad_database_url_explained_without_echoing_it(url, hint):
+    from app.db import url_problem
+    msg = url_problem(url)
+    assert hint in msg and "ss@h" not in msg and "p w" not in msg
+
+
+def test_slash_in_password_is_explained():
+    from app.db import url_problem
+    assert "%2F" in url_problem("postgresql+psycopg://u:sec/ret@h:5432/db")
