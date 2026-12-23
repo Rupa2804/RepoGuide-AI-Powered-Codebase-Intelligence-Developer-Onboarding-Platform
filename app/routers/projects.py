@@ -4,7 +4,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import get_db, session_scope
+from app.db import db_status, get_db, session_scope
 from app.deps import get_project, owner_id, sse
 from app.models import File as FileRow
 from app.models import Project
@@ -25,7 +25,7 @@ def _summary(p: Project) -> dict:
 
 @router.get("/health")
 def health():
-    return {"llm": llm.health()}
+    return {"llm": llm.health(), "db": db_status()}
 
 
 @router.get("/projects")

@@ -34,14 +34,20 @@ class IngestError(Exception):
     """Error with a message that is safe to show to the user."""
 
 
+KNOWN_HOSTS = {"github.com", "gitlab.com", "bitbucket.org", "codeberg.org", "gitea.com"}
+_EXAMPLE = "e.g. https://github.com/owner/repo"
+
+
 def validate_repo_url(url: str) -> tuple[str, str]:
-    """Return (normalized_url, display_name). Only public http(s) hosts are allowed."""
+    """Return (normalized_url[#branch], display_name). Only public http(s) hosts are allowed."""
     url = url.strip()
     if re.fullmatch(r"[\w.-]+/[\w.-]+", url):  # "owner/repo" shorthand
         url = f"https://github.com/{url}"
+    if m := re.fullmatch(r"(?:ssh://)?git@([\w.-]+)[:/](.+?)/?", url):  # SSH address -> public https equivalent
+        url = f"https://{m.group(1)}/{m.group(2)}"
     parsed = urlparse(url)
     if parsed.scheme not in ("https", "http") or not parsed.hostname:
-        raise IngestError("Please provide a public http(s) git URL, e.g. https://github.com/owner/repo")
+        raise IngestError(f"Please provide a public http(s) git URL, {_EXAMPLE}")
     if parsed.username or parsed.password:
         raise IngestError("URLs with credentials are not allowed. Only public repositories are supported.")
     try:
@@ -53,16 +59,45 @@ def validate_repo_url(url: str) -> tuple[str, str]:
         if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
             raise IngestError("That host points to a private network address, which is not allowed.")
 
-    path = parsed.path.rstrip("/")
-    # Accept browser URLs like https://github.com/o/r/tree/branch
+    host = parsed.hostname.lower()
+    segs = [x for x in parsed.path.split("/") if x]
     branch = None
-    m = re.match(r"^(/[^/]+/[^/]+?)(?:\.git)?(?:/(?:tree|blob)/([^/]+).*)?$", path)
-    if m:
-        path, branch = m.group(1), m.group(2)
+    if host in KNOWN_HOSTS or host.endswith(".github.com"):
+        if host == "gitlab.com" and "-" in segs:  # gitlab: group/sub/repo/-/tree/branch
+            i = segs.index("-")
+            repo, rest = segs[:i], segs[i + 1:]
+        elif host == "gitlab.com":
+            repo, rest = segs, []
+        else:
+            repo, rest = segs[:2], segs[2:]
+        if len(repo) < 2:
+            raise IngestError(f"That link doesn't point to a repository. Please use the full repository URL, {_EXAMPLE}")
+        if rest and rest[0] in ("tree", "blob", "src") and len(rest) > 1:
+            # a branch name may contain "/", so keep the whole tail; clone() matches it against real branches
+            branch = "/".join(rest[1:]) if rest[0] != "blob" else "/".join(rest[1:-1]) or rest[1]
+        # anything else after owner/repo (issues, pulls, wiki, ...) is just a page of the repository
+        repo[-1] = re.sub(r"\.git$", "", repo[-1])
+        path = "/" + "/".join(repo)
+    else:
+        path = re.sub(r"\.git$", "", parsed.path.rstrip("/"))
+        if not path:
+            raise IngestError(f"That link doesn't point to a repository. Please use the full repository URL, {_EXAMPLE}")
     clean = f"{parsed.scheme}://{parsed.hostname}{(':' + str(parsed.port)) if parsed.port else ''}{path}"
-    name = path.strip("/").split("/")[-1] if path.strip("/") else parsed.hostname
     owner_repo = "/".join(path.strip("/").split("/")[-2:])
-    return clean + ("#" + branch if branch else ""), owner_repo or name
+    return clean + ("#" + branch if branch else ""), owner_repo
+
+
+def _pick_branch(url: str, hint: str) -> str:
+    """A tree URL tail like 'feature/x/src' may be a branch with slashes plus a folder: match it to real branches."""
+    if "/" not in hint:
+        return hint
+    try:
+        heads = _git(["ls-remote", "--heads", "--", url], timeout=30)
+    except (IngestError, subprocess.TimeoutExpired):
+        return hint.split("/")[0]
+    names = [ln.split("refs/heads/", 1)[1] for ln in heads.splitlines() if "refs/heads/" in ln]
+    matches = [n for n in names if hint == n or hint.startswith(n + "/")]
+    return max(matches, key=len) if matches else hint.split("/")[0]
 
 
 def _git(args: list[str], cwd: str | None = None, timeout: int = 60) -> str:
@@ -85,10 +120,12 @@ def _git(args: list[str], cwd: str | None = None, timeout: int = 60) -> str:
 
 def _friendly_git_error(stderr: str) -> str:
     s = stderr.lower()
+    if "remote branch" in s and "not found" in s:
+        return "That branch does not exist in the repository. Check the branch name, or use the plain repository URL."
+    if "unknown revision" in s or "does not have any commits" in s or "empty repository" in s:
+        return "This repository is empty: it has no commits yet, so there is nothing to analyze."
     if "not found" in s or "could not read username" in s or "authentication" in s or "403" in s:
         return "Repository not found or not public. RepoGuide only supports public repositories."
-    if "remote branch" in s and "not found" in s:
-        return "That branch does not exist in the repository."
     return "git clone failed: " + stderr.strip().splitlines()[-1][:300] if stderr.strip() else "git clone failed."
 
 
@@ -96,6 +133,8 @@ def clone(url_with_branch: str) -> tuple[Path, str, str]:
     """Shallow-clone into a temp dir. Returns (path, branch, commit_sha)."""
     settings = get_settings()
     url, _, branch = url_with_branch.partition("#")
+    if branch:
+        branch = _pick_branch(url, branch)
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     dest = Path(tempfile.mkdtemp(prefix="clone-", dir=settings.data_dir))
     args = ["clone", "--depth", "1", "--single-branch", "--no-tags"]

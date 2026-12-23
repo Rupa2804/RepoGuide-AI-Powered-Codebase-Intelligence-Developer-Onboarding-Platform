@@ -13,6 +13,8 @@ class GitProjectIn(BaseModel):
 class MessageIn(BaseModel):
     content: str = Field(min_length=1, max_length=8000)
     level: Level = "balanced"
+    # Edit and resend: id of an earlier user message in this chat. It and every later message are replaced.
+    replace_from: int | None = None
 
 
 class ImpactIn(BaseModel):

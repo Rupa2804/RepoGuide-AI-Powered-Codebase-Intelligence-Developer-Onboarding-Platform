@@ -5,11 +5,10 @@ import posixpath
 from sqlalchemy import delete
 
 from app import prompts
-from app.config import get_settings
 from app.db import session_scope
 from app.models import File, Project
 from app.services import depgraph, ingest, llm, techstack
-from app.services.agent import (format_sources, generate_grounded, project_facts, readme_chunks, retrieve,
+from app.services.agent import (format_sources, generate_grounded, project_facts, readme_chunks, repo_level_evidence,
                                 to_sources)
 from app.services.index import Chunk, drop_index, get_index
 from app.services.languages import extract
@@ -127,31 +126,13 @@ def _generate_overview(project_id: str) -> None:
         db.flush()
         db.expunge(p)
     idx = get_index(project_id)
-    budget = get_settings().context_chars
-    chunks: list[Chunk] = list(readme_chunks(idx, min(4000, budget // 2)))
-    if p.kind == "git":
-        for path in (p.stats or {}).get("entry_points", [])[:3]:
-            n = min(40, idx.files[path]["content"].count("\n") + 1)
-            chunks.append(Chunk(path, idx.files[path]["language"], 1, n, idx.file_lines(path, 1, n)))
-        for path in idx.files:
-            if path.count("/") == 0 and posixpath.basename(path) in techstack.MANIFESTS:
-                n = min(30, idx.files[path]["content"].count("\n") + 1)
-                chunks.append(Chunk(path, idx.files[path]["language"], 1, n, idx.file_lines(path, 1, n)))
-        have = {(c.path, c.start) for c in chunks}
-        for c in retrieve(idx, "main purpose architecture flow install setup run usage configuration", k=6):
-            if (c.path, c.start) not in have:
-                chunks.append(c)
-    else:
-        chunks = retrieve(idx, "overview install setup usage requirements architecture", k=12) or chunks
-    kept, used = [], 0
-    for c in chunks:
-        if used + len(c.text) > budget and kept:
-            continue
-        kept.append(c)
-        used += len(c.text)
-    sources = to_sources(p, kept[:12])
+    # same multi-source evidence as repository-level chat questions: docs, manifest, entry points, routes, models
+    chunks, repo_facts = repo_level_evidence(p, idx, "overview purpose who is it for main features how does it work setup")
+    if not chunks:
+        chunks = readme_chunks(idx)
+    sources = to_sources(p, chunks[:12])
     system = prompts.OVERVIEW_SYSTEM.format(rules=prompts.GROUNDING_RULES)
-    context = project_facts(p, idx) + "\n\n" + format_sources(sources)
+    context = project_facts(p, idx) + repo_facts + "\n\n" + format_sources(sources)
     try:
         result = {}
         for ev in generate_grounded(system, context, "Write the project overview.", sources, idx):

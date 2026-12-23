@@ -83,7 +83,18 @@ function startPolling() {
 // ------------------------------------------------------------------ sidebar
 
 async function loadProjects() {
-  state.projects = await api("/api/projects");
+  try {
+    state.projects = await api("/api/projects");
+  } catch (e) {
+    state.projects = [];
+    if (!/^Database unavailable/.test(e.message)) throw e;
+    showDbBanner(e.message.replace(/^Database unavailable:\s*/, ""));
+    const retry = async () => {
+      const { db } = await api("/api/health").catch(() => ({}));
+      if (db?.ok) location.reload(); else setTimeout(retry, 10000);
+    };
+    setTimeout(retry, 10000);
+  }
 }
 
 async function loadChats(pid) {
@@ -259,10 +270,16 @@ async function renderChat(view) {
   if (state.pendingQuestion) { ta.value = state.pendingQuestion; state.pendingQuestion = null; submit(); }
   else ta.focus();
 
-  async function submit() {
+  function submit() {
     const text = ta.value.trim();
     if (!text || state.streaming) return;
     ta.value = ""; ta.style.height = "auto";
+    return sendMessage(text);
+  }
+
+  /** Send a question. With replaceFrom (a user message id), that message and everything after it are replaced. */
+  async function sendMessage(text, replaceFrom = null, fromNode = null) {
+    if (state.streaming) return;
     if (!state.chatId) {
       const chat = await api(`/api/projects/${p.id}/chats`, { method: "POST" });
       state.chatId = chat.id;
@@ -270,17 +287,26 @@ async function renderChat(view) {
       history.replaceState(null, "", `#/p/${p.id}/chat/${chat.id}`);
       inner.innerHTML = "";
     }
-    inner.appendChild(messageEl({ role: "user", content: text }));
+    const wasFirst = !!fromNode && !fromNode.previousElementSibling;
+    if (fromNode) {  // drop the edited message and the answers after it
+      while (fromNode.nextSibling) fromNode.nextSibling.remove();
+      fromNode.remove();
+    }
+    const userNode = messageEl({ role: "user", content: text });
+    inner.appendChild(userNode);
     const { node, body, stage } = assistantShell();
     inner.appendChild(node);
     scrollBottom(el);
 
     const ctrl = new AbortController();
     state.streaming = ctrl;
+    el.classList.add("is-streaming");
     send.textContent = "Stop";
     let buf = "", last = 0, impactCard = null;
+    const payload = { content: text, level: state.level };
+    if (replaceFrom != null) payload.replace_from = replaceFrom;
     try {
-      await stream(`/api/chats/${state.chatId}/messages`, { content: text, level: state.level }, (ev) => {
+      await stream(`/api/chats/${state.chatId}/messages`, payload, (ev) => {
         if (ev.type === "impact") {
           impactCard = views.impactSummaryCard(ev.report, p);
         } else if (ev.type === "sources") {
@@ -298,9 +324,16 @@ async function renderChat(view) {
           stage.remove();
           renderAnswer(body, ev, p.id);
           if (impactCard) body.prepend(impactCard);
+          if (ev.user_message_id) userNode.dataset.id = ev.user_message_id;
+          node._raw = ev.content;
+          node.appendChild(msgActions());
         } else if (ev.type === "error") {
           stage.remove();
-          body.innerHTML = `<p class="err">${esc(ev.message)}</p>`;
+          if (buf) {  // keep the part already written; the server saved it marked as interrupted
+            body.innerHTML = "";
+            body.appendChild(md(buf));
+            body.appendChild(h(`<div class="warning">This answer was interrupted and was not checked against the codebase. ${esc(ev.message)}</div>`));
+          } else body.innerHTML = `<p class="err">${esc(ev.message)}</p>`;
         }
       }, ctrl.signal);
     } catch (e) {
@@ -308,13 +341,94 @@ async function renderChat(view) {
       else { stage.remove(); body.appendChild(h(`<p class="muted small">Stopped.</p>`)); }
     } finally {
       state.streaming = null;
+      el.classList.remove("is-streaming");
       send.textContent = "Send";
       const c = (state.chats[p.id] || []).find((x) => x.id === state.chatId);
-      if (c && c.title === "New chat") { c.title = text.split("\n")[0].slice(0, 80); }
+      if (c && (c.title === "New chat" || wasFirst)) {
+        c.title = text.split("\n")[0].slice(0, 80);
+      }
+      if (!userNode.dataset.id) await syncIds();
       renderSidebar();
       scrollBottom(el, true);
     }
   }
+
+  /** After a stopped or failed answer, read message ids back from the server so edit keeps working. */
+  async function syncIds() {
+    try {
+      const chat = await api(`/api/chats/${state.chatId}`);
+      const users = chat.messages.filter((m) => m.role === "user");
+      const nodes = [...inner.querySelectorAll(".msg.user")];
+      nodes.forEach((n, i) => { if (users[i]) n.dataset.id = users[i].id; });
+    } catch { /* edit stays unavailable for that message */ }
+  }
+
+  // copy / edit on user messages (delegated, so restored and new messages behave the same)
+  inner.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-act]");
+    if (!btn) return;
+    const msg = btn.closest(".msg");
+    if (btn.dataset.act === "copy") copyText(msg._raw ?? "", btn);
+    if (btn.dataset.act === "edit") startEdit(msg);
+  });
+
+  function startEdit(msg) {
+    if (state.streaming || msg.classList.contains("editing")) return;
+    if (!msg.dataset.id) return toast("This message can't be edited yet. Reload the chat and try again.");
+    msg.classList.add("editing");
+    const editor = h(`<div class="edit-box"><textarea rows="2"></textarea>
+        <div class="edit-actions"><button class="btn sm cancel">Cancel</button><button class="btn primary sm save">Save & send</button></div></div>`);
+    const eta = editor.querySelector("textarea");
+    eta.value = msg._raw;
+    msg.appendChild(editor);
+    const grow = () => { eta.style.height = "auto"; eta.style.height = Math.min(eta.scrollHeight, 320) + "px"; };
+    eta.addEventListener("input", grow);
+    grow();
+    eta.focus();
+    eta.setSelectionRange(eta.value.length, eta.value.length);
+    const close = () => { editor.remove(); msg.classList.remove("editing"); };
+    const save = () => {
+      const text = eta.value.trim();
+      if (!text || state.streaming) return;
+      if (text === msg._raw) return close();
+      sendMessage(text, Number(msg.dataset.id), msg);
+    };
+    editor.querySelector(".cancel").onclick = close;
+    editor.querySelector(".save").onclick = save;
+    eta.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); close(); }
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); save(); }
+    });
+  }
+}
+
+async function copyText(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {  // clipboard API needs a secure context; fall back for plain http on a LAN address
+    const t = document.createElement("textarea");
+    t.value = text; t.style.position = "fixed"; t.style.opacity = "0";
+    document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove();
+  }
+  btn.innerHTML = ACT_ICONS.check;
+  btn.dataset.tip = "Copied";
+  btn.setAttribute("aria-label", "Copied");
+  setTimeout(() => { btn.innerHTML = ACT_ICONS.copy; btn.dataset.tip = "Copy"; btn.setAttribute("aria-label", "Copy"); }, 1500);
+}
+
+// drawn here, not looked up, so the buttons can never render as empty boxes
+const svg = (d) => `<svg class="act-ico" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const ACT_ICONS = {
+  copy: svg('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h3"/>'),
+  edit: svg('<path d="M4 20h4L18.5 9.5a2.1 2.1 0 0 0-4-4L4 16Z"/><path d="m13.5 6.5 4 4"/>'),
+  check: svg('<path d="M20 6 9 17l-5-5"/>'),
+};
+
+/** Copy (and for user messages, edit) controls shown under a message. */
+function msgActions(editable = false) {
+  return h(`<div class="msg-actions">
+      <button type="button" class="act-btn" data-act="copy" data-tip="Copy" aria-label="Copy">${ACT_ICONS.copy}</button>
+      ${editable ? `<button type="button" class="act-btn" data-act="edit" data-tip="Edit message" aria-label="Edit message">${ACT_ICONS.edit}</button>` : ""}</div>`);
 }
 
 function assistantShell() {
@@ -324,9 +438,17 @@ function assistantShell() {
 }
 
 function messageEl(m) {
-  if (m.role === "user") return h(`<div class="msg user"><div class="bubble">${esc(m.content)}</div></div>`);
+  if (m.role === "user") {
+    const node = h(`<div class="msg user"><div class="bubble">${esc(m.content)}</div></div>`);
+    node._raw = m.content;
+    if (m.id != null) node.dataset.id = m.id;
+    node.appendChild(msgActions(true));
+    return node;
+  }
   const node = h(`<div class="msg assistant"><div class="who">RepoGuide</div><div class="answer"></div></div>`);
+  node._raw = m.content;
   renderAnswer(node.querySelector(".answer"), { content: m.content, citations: m.citations || [] }, state.project.id);
+  node.appendChild(msgActions());
   return node;
 }
 
@@ -404,11 +526,22 @@ function openNewProject(mode = "git") {
 async function checkModel() {
   const el = $("llmStatus");
   try {
-    const { llm } = await api("/api/health");
+    const { llm, db } = await api("/api/health");
+    showDbBanner(db && !db.ok ? db.error : "");
     el.innerHTML = llm.ok
       ? `<span class="dot ready" style="display:inline-block;margin-right:6px"></span>${esc(llm.model)}`
       : `<span class="dot error" style="display:inline-block;margin-right:6px"></span><span title="${esc(llm.error || "")}">Model ${esc(llm.model)} unavailable</span>`;
   } catch { el.textContent = "Model status unknown"; }
+}
+
+function showDbBanner(error) {
+  let b = document.getElementById("dbBanner");
+  if (!error) { b?.remove(); return; }
+  if (!b) {
+    b = h(`<div id="dbBanner" class="warning" style="margin:12px 24px 0"></div>`);
+    $("view").before(b);
+  }
+  b.textContent = `Database unavailable: ${error} RepoGuide reconnects automatically once it is fixed.`;
 }
 
 async function boot() {

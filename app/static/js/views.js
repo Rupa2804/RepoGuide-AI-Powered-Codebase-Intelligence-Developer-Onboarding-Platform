@@ -244,7 +244,7 @@ export function dependencies(view, p, ctx) {
         wrap.innerHTML = `<div class="center-msg"><b>${esc(d.summary || "No internal imports were found")}</b><span class="small">The project may be a single module, or written in a language whose imports can't be resolved to files.</span></div>`;
         return;
       }
-      const r = await renderDiagram(wrap, d.mermaid, d.nodes, (meta) => meta.kind === "module"
+      const r = await renderDiagram(wrap, d.mermaid, d.nodes, (meta) => meta.kind === "other" ? [] : meta.kind === "module"
         ? [{ label: "Open this module", run: () => { input.value = meta.path + "/"; load(meta.path); } },
            ...(meta.url ? [{ label: "View on remote", run: () => window.open(meta.url, "_blank", "noopener") }] : []),
            { label: "Ask about this", run: () => ctx.ask(`What does the \`${meta.path}\` folder do, and how does the rest of the code use it?`) }]
@@ -270,6 +270,7 @@ export function impactSummaryCard(r, p) {
         <span class="risk ${r.risk}">${r.risk} risk</span>
         <span class="small muted">Static analysis: ${r.direct.length} direct, ${r.transitive.length} indirect dependents, ${r.tests.length} related tests</span>
       </div>
+      ${(r.warnings || []).map((w) => `<div class="warning">${md(w).replace(/^<p>|<\/p>\s*$/g, "")}</div>`).join("")}
       <div class="grid2" style="margin-top:12px">
         <div><div class="section-title" style="margin-top:0">Directly affected</div>
           <ul class="list">${r.direct.slice(0, 15).map((d) => `<li>${fileBtn(d.path)}</li>`).join("") || '<li class="muted">None found</li>'}</ul></div>
@@ -293,7 +294,7 @@ export function impact(view, p, ctx) {
       <p class="muted small" style="margin:0 0 16px">Choose files or functions/classes you plan to change. RepoGuide finds every dependent through imports and references, then explains the risk.</p>
       <div class="card">
         <label class="field" style="margin-top:0">What will you change?</label>
-        <div style="display:flex;gap:8px"><input class="input" list="impactFiles" placeholder="File path or exact function / class name">
+        <div style="display:flex;gap:8px"><input class="input" list="impactFiles" placeholder="File path, function or class name (path::name for one definition)">
           <datalist id="impactFiles"></datalist><button class="btn" data-act="add">Add</button></div>
         <div class="chips targets" style="margin-top:8px"></div>
         <label class="field">Describe the change (optional)</label>

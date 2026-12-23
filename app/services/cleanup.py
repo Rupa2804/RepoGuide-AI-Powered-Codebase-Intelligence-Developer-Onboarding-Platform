@@ -35,7 +35,10 @@ def purge_expired() -> int:
 async def cleanup_loop(interval_seconds: int = 3600) -> None:
     while True:
         try:
-            await asyncio.to_thread(purge_expired)
+            from app.db import ensure_db
+
+            if await asyncio.to_thread(ensure_db) is None:  # skip quietly while the database is down
+                await asyncio.to_thread(purge_expired)
         except Exception:  # noqa: BLE001
             log.exception("cleanup failed")
         await asyncio.sleep(interval_seconds)

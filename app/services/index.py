@@ -132,6 +132,11 @@ def build_index(project_id: str) -> RepoIndex:
             select(File.path, File.language, File.content, File.symbols, File.imports)
             .where(File.project_id == project_id)
         ).all()
+    return index_from_rows(rows)
+
+
+def index_from_rows(rows) -> RepoIndex:
+    """Build an index from (path, language, content, symbols, imports) rows. Pure: no database access."""
     files, chunks, symtab = {}, [], {}
     for path, lang, content, syms, imps in rows:
         files[path] = {"language": lang, "content": content, "symbols": syms or [], "imports": imps or []}

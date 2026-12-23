@@ -50,8 +50,22 @@ def send_message(body: MessageIn, c: Chat = Depends(get_chat), db: Session = Dep
     project = c.project
     if project.status != "ready":
         raise HTTPException(409, "The project is still being analyzed. Please wait until it is ready.")
-    history = [{"role": m.role, "content": m.content} for m in c.messages]
-    db.add(Message(chat_id=c.id, role="user", content=body.content))
+    msgs = list(c.messages)
+    if body.replace_from is not None:
+        target = next((m for m in msgs if m.id == body.replace_from), None)
+        if target is None or target.role != "user":
+            raise HTTPException(404, "That message is not part of this chat, or it is not one of your messages.")
+        cut = msgs.index(target)
+        for m in msgs[cut:]:
+            db.delete(m)
+        msgs = msgs[:cut]
+        if cut == 0:
+            c.title = "New chat"
+    history = [{"role": m.role, "content": m.content} for m in msgs]
+    user_msg = Message(chat_id=c.id, role="user", content=body.content)
+    db.add(user_msg)
+    db.flush()
+    user_msg_id = user_msg.id
     if c.title == "New chat":
         c.title = body.content.strip().split("\n")[0][:80]
     c.updated_at = utcnow()
@@ -60,26 +74,37 @@ def send_message(body: MessageIn, c: Chat = Depends(get_chat), db: Session = Dep
     db.expunge(project)
     chat_id = c.id
 
+    def save(final: dict) -> int:
+        content = final["content"]
+        if final["warnings"]:
+            content += "\n\n" + "\n".join(f"> ⚠ {w}" for w in final["warnings"])
+        with session_scope() as s:
+            m = Message(chat_id=chat_id, role="assistant", content=content, citations=final["citations"])
+            s.add(m)
+            ch = s.get(Chat, chat_id)
+            if ch:
+                ch.updated_at = utcnow()
+            s.flush()
+            return m.id
+
     def events():
-        final = None
-        extra = {}
+        saved = False
+        partial: list[str] = []
         try:
             for ev in agent.answer(project, body.content, history, body.level):
                 if ev["type"] == "done":
-                    final = ev
-                elif ev["type"] == "impact":
-                    extra["impact"] = ev["report"]
+                    # store before telling the client, so it can edit or copy by id right away
+                    ev = {**ev, "message_id": save(ev), "user_message_id": user_msg_id}
+                    saved = True
+                elif ev["type"] == "token":
+                    partial.append(ev["text"])
                 yield ev
-        finally:
-            if final:
-                content = final["content"]
-                if final["warnings"]:
-                    content += "\n\n" + "\n".join(f"> ⚠ {w}" for w in final["warnings"])
-                with session_scope() as s:
-                    s.add(Message(chat_id=chat_id, role="assistant", content=content, citations=final["citations"]))
-                    ch = s.get(Chat, chat_id)
-                    if ch:
-                        ch.updated_at = utcnow()
+        except Exception as e:
+            # keep what was already written, clearly marked as interrupted and unverified
+            if partial and not saved:
+                save({"content": "".join(partial), "citations": [],
+                      "warnings": [f"This answer was interrupted ({e}). It was not checked against the codebase."]})
+            raise
 
     return StreamingResponse(sse(events()), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

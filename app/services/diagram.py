@@ -243,6 +243,20 @@ _ROLE_RULES = [
 ]
 MAX_MODULES = 14
 MAX_FILES = 22
+MAX_EDGES = 60
+OTHER = "(other)"
+
+
+def _cap(edges: dict, limit: int = MAX_EDGES) -> tuple[dict, int]:
+    """Keep the strongest links so the drawing stays readable. Returns (kept, number left out)."""
+    if len(edges) <= limit:
+        return edges, 0
+    kept = dict(sorted(edges.items(), key=lambda kv: -kv[1])[:limit])
+    return kept, len(edges) - limit
+
+
+def _cap_note(capped: int, shown: int) -> str:
+    return f" · showing the {shown} strongest links ({capped} weaker ones left out)" if capped else ""
 
 
 def is_test(path: str) -> bool:
@@ -403,6 +417,7 @@ def dependency_diagram(project: Project, focus: str | None = None, include_tests
             if (a in keep or b in keep) and key(a) != key(b) and not (a not in keep and b not in keep):
                 weights[(key(a), key(b))] += 1
         reduced, dropped = reduce(weights)
+        reduced, capped = _cap(reduced)
         label = _mod_label(focus, root)
         nodes = [file_node(p, group="inside") for p in inside]
         outside = sorted({k for e in reduced for k in e if k.startswith("mod:")})
@@ -411,19 +426,39 @@ def dependency_diagram(project: Project, focus: str | None = None, include_tests
                  for (a, b), n in reduced.items()]
         mermaid, meta = render_mermaid({"groups": [{"id": "inside", "label": label}], "nodes": nodes, "edges": edges})
         return {**base, "mermaid": mermaid, "nodes": meta, "mode": "module", "focus": focus,
-                "summary": f"{len(inside)} files in {label}" + (f" · {dropped} implied edges hidden" if dropped else "")}
+                "summary": f"{len(inside)} files in {label}" + (f" · {dropped} implied links hidden" if dropped else "")
+                           + _cap_note(capped, len(reduced))}
 
     # ---- overview: modules when the repo has structure, files when it is one package
     if len(modules) >= 3:
+        folded = 0
+        if len(modules) > MAX_MODULES:  # too many top-level folders: keep the most connected, group the rest
+            link = Counter()
+            for a, b in all_edges:
+                if mod_of[a] != mod_of[b]:
+                    link[mod_of[a]] += 1
+                    link[mod_of[b]] += 1
+            keep_mods = set(sorted(modules, key=lambda m: -(link[m] * 3 + modules[m]))[:MAX_MODULES - 1])
+            folded = len(modules) - len(keep_mods)
+            mod_of = {f: (m if m in keep_mods else OTHER) for f, m in mod_of.items()}
+            modules = Counter(mod_of.values())
         weights = Counter()
         for a, b in all_edges:
             if mod_of[a] != mod_of[b]:
                 weights[("mod:" + mod_of[a], "mod:" + mod_of[b])] += 1
+        total_links = len(weights)
         reduced, dropped = reduce(weights)
+        reduced, capped = _cap(reduced)
         tops = Counter((m[len(root) + 1:] if root and m.startswith(root + "/") else m).split("/")[0] for m in modules if m != root)
         nodes = []
         groups = {}
         for mod, count in sorted(modules.items()):
+            if mod == OTHER:
+                nodes.append({"id": "mod:" + OTHER, "label": f"{folded} smaller folders", "group": "", "type": "external",
+                              "path": "", "url": None, "kind": "other",
+                              "description": f"{folded} folders with few links ({count} files), grouped to keep the graph "
+                                             "readable. Type a folder name in Focus to open one."})
+                continue
             rel = mod[len(root) + 1:] if root and mod.startswith(root + "/") else mod
             top = rel.split("/")[0] if mod != root else ""
             group = top if top and tops[top] > 1 and "/" in rel else ""
@@ -435,12 +470,14 @@ def dependency_diagram(project: Project, focus: str | None = None, include_tests
         edges = [{"from": a, "to": b, "label": f"{n} imports" if n > 1 else "1 import"} for (a, b), n in reduced.items()]
         mermaid, meta = render_mermaid({"groups": list(groups.values()), "nodes": nodes, "edges": edges})
         return {**base, "mermaid": mermaid, "nodes": meta, "mode": "modules",
-                "summary": f"{len(modules)} modules from {len(files)} files · {len(reduced)} links"
-                           + (f" ({dropped} implied links hidden)" if dropped else "")}
+                "summary": f"{len(modules)} modules from {len(files)} files · {len(reduced)} of {total_links} links"
+                           + (f" ({dropped} implied links hidden)" if dropped else "")
+                           + (f" · {folded} small folders grouped" if folded else "") + _cap_note(capped, len(reduced))}
 
     cent = depgraph.centrality({"edges": all_edges})
     keep = set(sorted(files, key=lambda p: -cent.get(p, 0))[:MAX_FILES])
     reduced, dropped = reduce(Counter((a, b) for a, b in all_edges if a in keep and b in keep))
+    reduced, capped = _cap(reduced)
     dirs = Counter(posixpath.dirname(p) for p in keep)
     groups = {}
     nodes = []
@@ -454,4 +491,4 @@ def dependency_diagram(project: Project, focus: str | None = None, include_tests
     mermaid, meta = render_mermaid({"groups": list(groups.values()), "nodes": nodes, "edges": edges})
     return {**base, "mermaid": mermaid, "nodes": meta, "mode": "files",
             "summary": f"{len(keep)} of {len(files)} connected files · {len(reduced)} links"
-                       + (f" ({dropped} implied links hidden)" if dropped else "")}
+                       + (f" ({dropped} implied links hidden)" if dropped else "") + _cap_note(capped, len(reduced))}

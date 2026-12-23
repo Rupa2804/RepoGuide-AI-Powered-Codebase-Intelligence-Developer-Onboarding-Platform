@@ -158,6 +158,27 @@ label.field { display: block; font-size: 13px; font-weight: 500; margin: 16px 0 
 .messages-inner { max-width: 820px; margin: 0 auto; padding: 32px 24px 16px; }
 .msg { margin-bottom: 32px; }
 .msg.user .bubble { background: var(--sunken); border: 1px solid var(--line); padding: 8px 16px; border-radius: 12px; margin-left: auto; width: fit-content; max-width: 85%; white-space: pre-wrap; }
+/* copy / edit under a message, ChatGPT style: always under answers, on hover under your own messages */
+.msg-actions { display: flex; gap: 2px; margin-top: 4px; }
+.msg.user .msg-actions { justify-content: flex-end; opacity: 0; transition: opacity .15s var(--ease); }
+.msg.user:hover .msg-actions, .msg.user .msg-actions:focus-within { opacity: 1; }
+@media (hover: none) { .msg.user .msg-actions { opacity: 1; } }
+.msg.assistant .msg-actions { margin-top: 8px; margin-left: -6px; }
+.act-btn { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0;
+  border: 0; border-radius: 8px; background: transparent; color: var(--text-2); cursor: pointer; transition: background-color .15s var(--ease), color .15s var(--ease); }
+.act-btn:hover { background: var(--deep); color: var(--text); }
+.act-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.act-ico { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.act-btn[data-tip]::after { content: attr(data-tip); position: absolute; top: calc(100% + 6px); left: 50%; transform: translate(-50%, -2px);
+  padding: 4px 8px; border-radius: 6px; background: var(--text); color: #fff; font-size: 12px; line-height: 16px; white-space: nowrap;
+  pointer-events: none; opacity: 0; transition: opacity .12s var(--ease), transform .12s var(--ease); z-index: 5; }
+.act-btn:hover::after, .act-btn:focus-visible::after { opacity: 1; transform: translate(-50%, 0); }
+.is-streaming .msg-actions [data-act="edit"] { display: none; }
+.msg.editing .bubble, .msg.editing .msg-actions { display: none; }
+.edit-box { margin-left: auto; width: 85%; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--panel); padding: 8px; }
+.edit-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.edit-box textarea { display: block; width: 100%; resize: none; border: 0; outline: none; background: transparent; font: inherit; line-height: 22px; padding: 4px 8px; max-height: 320px; }
+.edit-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .msg.assistant .who { font-size: 12px; font-weight: 500; color: var(--muted); margin-bottom: 8px; display: flex; align-items: center; gap: 8px; }
 .composer { border-top: 1px solid var(--line); background: var(--bg); padding: 16px 24px; }
 .composer-inner { max-width: 820px; margin: 0 auto; position: relative; }

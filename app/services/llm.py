@@ -83,6 +83,15 @@ def _groq_check(resp: httpx.Response, model: str) -> None:
     raise LLMError(f"Groq error {resp.status_code}: {msg}")
 
 
+def _net_error(model: str, e: Exception) -> str:
+    """Readable description of a network failure talking to Groq."""
+    if isinstance(e, httpx.TimeoutException):
+        return f"{model} did not respond within {get_settings().llm_timeout:.0f}s"
+    if isinstance(e, httpx.ConnectError):
+        return f"could not connect to Groq for {model} (check your internet connection)"
+    return f"the connection to Groq dropped for {model}"
+
+
 def _groq_stream(messages: list[dict], temperature: float) -> Iterator[str]:
     errors = []
     for model in _groq_models():
@@ -110,12 +119,12 @@ def _groq_stream(messages: list[dict], temperature: float) -> Iterator[str]:
             return
         except _Retryable as e:
             errors.append(str(e))
-        except (httpx.ConnectError, httpx.TimeoutException, httpx.RemoteProtocolError) as e:
+        except httpx.TransportError as e:  # any network failure: connect, timeout, reset, protocol
             if started:
-                raise LLMError(f"The connection to Groq dropped mid-answer ({type(e).__name__}). Please ask again.")
-            errors.append(f"{model}: {type(e).__name__}")
+                raise LLMError("The answer was cut off because " + _net_error(model, e) + ". Please ask again.") from e
+            errors.append(_net_error(model, e))
         log.warning("Groq model %s failed, trying fallback: %s", model, errors[-1])
-    raise LLMError("All Groq models failed. " + " ".join(errors))
+    raise LLMError("All Groq models failed: " + "; ".join(e.rstrip(".") for e in errors) + ".")
 
 
 def _groq_complete(messages: list[dict], temperature: float, schema: dict | bool) -> str:
@@ -131,10 +140,10 @@ def _groq_complete(messages: list[dict], temperature: float, schema: dict | bool
                 return r.json()["choices"][0]["message"].get("content") or ""
         except _Retryable as e:
             errors.append(str(e))
-        except (httpx.ConnectError, httpx.TimeoutException) as e:
-            errors.append(f"{model}: {type(e).__name__}")
+        except httpx.TransportError as e:
+            errors.append(_net_error(model, e))
         log.warning("Groq model %s failed, trying fallback: %s", model, errors[-1])
-    raise LLMError("All Groq models failed. " + " ".join(errors))
+    raise LLMError("All Groq models failed: " + "; ".join(e.rstrip(".") for e in errors) + ".")
 
 
 # ====================================================================== Ollama
