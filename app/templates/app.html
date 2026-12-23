@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}RepoGuide{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/styles/github.min.css">
+<script src="https://cdn.jsdelivr.net/npm/marked@14.1.4/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.2.3/dist/purify.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/highlight.js@11.10.0/lib/highlight.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.2/dist/svg-pan-zoom.min.js"></script>
+<script>window.RG = { retentionDays: {{ retention_days }}, model: {{ model | tojson }} };</script>
+<script type="module" src="/static/js/app.js"></script>
+{% endblock %}
+{% block body %}
+<div class="shell">
+  <aside class="sidebar">
+    <div class="sidebar-top">
+      <a class="wordmark" href="/">{% include "_logo.html" %} RepoGuide</a>
+      <button class="btn" id="newProjectBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>New project</button>
+    </div>
+    <div class="sidebar-scroll" id="projectList"></div>
+    <div class="sidebar-foot">
+      <div id="llmStatus">Checking model…</div>
+      <div>Data kept {{ retention_days }} days after last use</div>
+    </div>
+  </aside>
+
+  <section class="main">
+    <div class="topbar" id="topbar">
+      <div style="min-width:0">
+        <h1 id="projectTitle">Welcome</h1>
+        <div class="meta" id="projectMeta"></div>
+      </div>
+      <nav class="tabs" id="tabs"></nav>
+      <div class="seg" id="levelSeg" title="Explanation level">
+        <button data-level="simple">Simple</button><button data-level="balanced" class="on">Balanced</button><button data-level="expert">Expert</button>
+      </div>
+    </div>
+    <div class="view" id="view"></div>
+  </section>
+</div>
+
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <header>
+    <span class="path" id="drawerPath"></span>
+    <a class="btn sm" id="drawerExternal" target="_blank" rel="noopener"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>View on remote</a>
+    <button class="btn sm ghost icon" id="drawerClose" aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+  </header>
+  <div class="code" id="drawerCode"></div>
+</aside>
+
+<template id="newProjectTpl">
+  <div class="modal-bg">
+    <form class="modal" autocomplete="off">
+      <header><h2>New project</h2><button type="button" class="btn sm ghost icon" data-close aria-label="Close"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button></header>
+      <div class="body">
+        <div class="mode-tabs">
+          <button type="button" class="mode-tab on" data-mode="git"><b>Git repository</b><span>Analyze a whole public codebase</span></button>
+          <button type="button" class="mode-tab" data-mode="readme"><b>README file</b><span>Explain a project from its README</span></button>
+        </div>
+        <div data-pane="git">
+          <label class="field" for="gitUrl">Public repository URL</label>
+          <input class="input" id="gitUrl" name="url" placeholder="https://github.com/owner/repo" >
+          <p class="muted small">GitHub, GitLab, Bitbucket or any public https git remote. A branch URL (…/tree/branch) also works.</p>
+        </div>
+        <div data-pane="readme" class="hidden">
+          <label class="field">README.md</label>
+          <div class="dropzone" id="dropzone">Drop a .md file here or <u>browse</u><input type="file" id="readmeFile" accept=".md,.markdown,.txt,.rst" hidden></div>
+          <label class="field" for="readmeText">Or paste its content</label>
+          <textarea class="textarea" id="readmeText" placeholder="# My project&#10;&#10;What it does, how to run it…"></textarea>
+        </div>
+        <p class="err small" id="newErr"></p>
+      </div>
+      <div class="foot">
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="submit" class="btn primary" id="createBtn">Analyze</button>
+      </div>
+    </form>
+  </div>
+</template>
+{% endblock %}

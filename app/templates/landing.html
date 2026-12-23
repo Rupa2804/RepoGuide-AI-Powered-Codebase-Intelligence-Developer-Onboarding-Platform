@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}RepoGuide · Understand any codebase, with receipts{% endblock %}
+{% block body %}
+<header class="site-header">
+  <a class="wordmark" href="/">{% include "_logo.html" %} RepoGuide</a>
+  <a class="btn" href="/app">Open the app</a>
+</header>
+
+<main>
+  <section class="hero">
+    <div>
+      <h1>Understand any codebase, with every answer cited to its lines</h1>
+      <p class="lead">Paste a public git URL or drop in a README. RepoGuide maps the architecture, traces dependencies,
+        predicts what a change will break, and answers your questions with citations to the exact lines.</p>
+      <div class="cta">
+        <a class="btn primary" href="/app?new=git">Analyze a repository</a>
+        <a class="btn" href="/app?new=readme">Start from a README</a>
+      </div>
+      <p class="note">Projects and chats are kept for {{ retention_days }} days after last use, then deleted</p>
+    </div>
+
+    <div class="preview" aria-hidden="true">
+      <div class="preview-bar"><span>example/web-api</span><span>Chat</span></div>
+      <div class="preview-body">
+        <div class="q">Where is the user authenticated?</div>
+        <div class="md">
+          <p><b>In short:</b> every request passes through a login check before it reaches the routes <span class="cite">1</span></p>
+          <p>The check reads the session cookie, looks up the user and rejects the request with <code>401</code> if it is missing <span class="cite">1</span><span class="cite">2</span></p>
+          <pre><code><span class="muted"> 41 </span> def require_user(request):
+<span class="muted"> 42 </span>     token = request.cookies.get("session")</code></pre>
+          <div class="sources"><span class="label">Sources</span>
+            <span class="src-chip"><b>1</b> app/auth.py:41-58</span>
+            <span class="src-chip"><b>2</b> app/models/user.py:12-30</span>
+          </div>
+        </div>
+      </div>
+      <div class="preview-chart">
+        <div class="card-head" style="margin-bottom:8px"><div><h3>Load-bearing files</h3><p>Files that depend on each one through imports</p></div></div>
+        <div class="lb-chart">
+          <div class="lb-grid"><i></i><i></i><i></i><i></i></div>
+          <div class="lb-row lead"><span class="path">app/auth.py</span><span class="track"><span class="bar" style="width:93%"><span class="direct" style="width:43%"></span></span></span><span class="n">14</span></div>
+          <div class="lb-row"><span class="path">app/models/user.py</span><span class="track"><span class="bar" style="width:73%"><span class="direct" style="width:55%"></span></span></span><span class="n">11</span></div>
+          <div class="lb-row"><span class="path">app/db.py</span><span class="track"><span class="bar" style="width:60%"><span class="direct" style="width:78%"></span></span></span><span class="n">9</span></div>
+          <div class="lb-row"><span class="path">app/config.py</span><span class="track"><span class="bar" style="width:47%"><span class="direct" style="width:100%"></span></span></span><span class="n">7</span></div>
+          <div class="lb-axis"><span></span><span class="ticks"><span>0</span><span>5</span><span>10</span><span>15</span></span><span></span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="intro">
+      <h2>Everything a new developer asks in week one</h2>
+      <p>Built for freshers and senior engineers alike. Choose simple or expert explanations at any time.</p>
+    </div>
+    <div class="features">
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H8l-4 4z"/><path d="M9 9h6M9 12h4"/></svg>
+        <h3>Answers with citations</h3>
+        <p>Each claim links to the file and lines that prove it. Anything RepoGuide can't verify is flagged, not guessed.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="5" rx="1"/><rect x="14" y="16" width="7" height="5" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><path d="M6.5 8v5.5H17.5V16M17.5 8v5.5"/></svg>
+        <h3>Architecture diagrams</h3>
+        <p>An interactive system diagram, grouped by layer and colour-coded. Click any component to jump to its code.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="5" cy="12" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 11l10-5M7 13l10 5"/></svg>
+        <h3>Dependency graph</h3>
+        <p>Built from real import statements across 30+ languages, so every edge exists in the code.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="4"/></svg>
+        <h3>Change impact analysis</h3>
+        <p>Pick a file or function to see who depends on it, which tests to run, and a checklist for a safe change.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2z"/><path d="M8 7h6M8 11h6"/></svg>
+        <h3>Interactive onboarding</h3>
+        <p>A reading path through the most important files, a mental model of the system and first tasks to try.</p>
+      </div>
+      <div class="feature">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+        <h3>Safe and short-lived</h3>
+        <p>Only public repositories are analyzed, code is never executed, and everything is deleted automatically after {{ retention_days }} days.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="intro">
+      <h2>How it works</h2>
+      <p>Three steps from URL to understanding.</p>
+    </div>
+    <div class="steps">
+      <div class="step"><h3>Add a project</h3><p>A public git URL (GitHub, GitLab, Bitbucket and others) or a README.md file.</p></div>
+      <div class="step"><h3>RepoGuide indexes it</h3><p>Files, symbols, imports and the tech stack are extracted. Nothing is guessed at this stage.</p></div>
+      <div class="step"><h3>Ask, explore, change</h3><p>Chat like you would with a senior teammate, and open the diagrams, impact and onboarding tabs.</p></div>
+    </div>
+  </section>
+</main>
+
+<footer class="site-footer">
+  <span>RepoGuide</span>
+  <a href="/app">Open the app</a>
+</footer>
+{% endblock %}
